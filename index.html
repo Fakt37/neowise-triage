@@ -8,7 +8,7 @@
     body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
     button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    #draft { white-space: pre-wrap; }
   </style>
 </head>
 <body>
@@ -18,18 +18,57 @@
     <textarea id="message" rows="4"></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+  <p id="status" role="status"></p>
+  <section id="result" hidden>
+    <p><strong>Тема:</strong> <span id="topic"></span></p>
+    <p><strong>Черновик ответа:</strong></p>
+    <p id="draft"></p>
+  </section>
   <script type="module">
-    const form = document.querySelector("form");
+    const TOPICS = { delivery: "Доставка", pricing: "Цена", other: "Другое" };
+    const MANUAL_REVIEW = "Не удалось подготовить черновик. Разберите заявку вручную: её текст остался в поле выше.";
+
+    const message = document.querySelector("#message");
+    const status = document.querySelector("#status");
     const result = document.querySelector("#result");
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const reply = await fetch("/api/triage", {
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+    const REQUEST_TIMEOUT_MS = 5_000;
+    let latestRequest = 0;
+    let controller;
+
+    function show(text, reply) {
+      status.textContent = text;
+      topic.textContent = reply ? TOPICS[reply.topic] : "";
+      draft.textContent = reply ? reply.draft : "";
+      result.hidden = !reply;
+    }
+
+    async function requestTriage(text, signal) {
+      const response = await fetch("/api/triage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
+        body: JSON.stringify({ text }),
+        signal,
       });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      return response.json();
+    }
+
+    document.querySelector("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const requestId = ++latestRequest;
+      controller?.abort();
+      controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+      show("Разбираем заявку…");
+
+      const reply = await requestTriage(message.value, signal).catch(() => ({ status: "manual_review" }));
+      // Пока ждали, менеджер мог отправить новую заявку: старый ответ не показываем.
+      if (requestId !== latestRequest) return;
+
+      if (reply.status === "ready") show("Проверьте черновик перед отправкой клиенту.", reply);
+      else if (reply.status === "invalid_input") show("Введите текст заявки. Если он очень длинный, сократите его.");
+      else show(MANUAL_REVIEW);
     });
   </script>
 </body>
