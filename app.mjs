@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { classify as mockClassify } from "./mock-ai.mjs";
 import { parseInput, triage } from "./triage.mjs";
 
+const MAX_BODY_BYTES = 64 * 1024;
+
 const html = await readFile(new URL("./index.html", import.meta.url));
 
 function json(response, status, body) {
@@ -12,7 +14,14 @@ function json(response, status, body) {
 
 async function handleTriage(request, response, classify) {
   const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    // Лишнее дочитываем, но не храним: память не растёт, а клиент получает ответ.
+    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+  }
+  if (size > MAX_BODY_BYTES) return json(response, 413, { status: "invalid_input" });
+
   const text = parseInput(Buffer.concat(chunks).toString("utf8"));
   if (text === null) return json(response, 400, { status: "invalid_input" });
   return json(response, 200, await triage(text, classify));

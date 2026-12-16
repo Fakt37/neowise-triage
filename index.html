@@ -33,7 +33,9 @@
     const result = document.querySelector("#result");
     const topic = document.querySelector("#topic");
     const draft = document.querySelector("#draft");
+    const REQUEST_TIMEOUT_MS = 5_000;
     let latestRequest = 0;
+    let controller;
 
     function show(text, reply) {
       status.textContent = text;
@@ -42,11 +44,12 @@
       result.hidden = !reply;
     }
 
-    async function requestTriage(text) {
+    async function requestTriage(text, signal) {
       const response = await fetch("/api/triage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
+        signal,
       });
       return response.json();
     }
@@ -54,14 +57,17 @@
     document.querySelector("form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const requestId = ++latestRequest;
+      controller?.abort();
+      controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
       show("Разбираем заявку…");
 
-      const reply = await requestTriage(message.value).catch(() => ({ status: "manual_review" }));
+      const reply = await requestTriage(message.value, signal).catch(() => ({ status: "manual_review" }));
       // Пока ждали, менеджер мог отправить новую заявку: старый ответ не показываем.
       if (requestId !== latestRequest) return;
 
       if (reply.status === "ready") show("Проверьте черновик перед отправкой клиенту.", reply);
-      else if (reply.status === "invalid_input") show("Введите текст заявки.");
+      else if (reply.status === "invalid_input") show("Введите текст заявки. Если он очень длинный, сократите его.");
       else show(MANUAL_REVIEW);
     });
   </script>

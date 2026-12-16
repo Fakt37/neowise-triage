@@ -71,6 +71,22 @@ test("модель не отвечает и не реагирует на отм�
   }
 });
 
+test("слишком большой запрос отклоняется", async () => {
+  const reply = await app.post(JSON.stringify({ text: "а".repeat(100_000) }));
+  assert.deepEqual(reply, { code: 413, body: { status: "invalid_input" } });
+});
+
+test("текст ошибки модели не попадает в журнал", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const leaky = await start({ classify: async () => { throw new Error("Bad request: Иван, +7 900 000-00-00"); } });
+  try {
+    assert.deepEqual(await leaky.post('{"text":"Заявка"}'), { code: 200, body: MANUAL_REVIEW });
+    assert.deepEqual(warn.mock.calls[0].arguments, ["triage: manual_review,", "Provider error"]);
+  } finally {
+    await leaky.stop();
+  }
+});
+
 for (const output of ["null", "[]", '{"topic":"other"}', '{"topic":"other","draft":7}']) {
   test(`неподходящий ответ модели: ${output}`, async () => {
     const broken = await start({ classify: async () => output });
